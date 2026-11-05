@@ -8,6 +8,7 @@ struct Switcher {
 
     func perform(target: Int) throws -> SwitchResult {
         if let why = paths.unsupportedEnvironment { throw SwapError("Can't switch here (\(why)) — unset it and try again") }
+        try verifyLiveOwner()
 
         // A refresh of the target's backup must not POST while its token goes
         // live: take its consume lock first (order: consume → .lock → Claude
@@ -87,6 +88,25 @@ struct Switcher {
             throw error
         }
         return SwitchResult(switched: true, from: current, to: target, toEmail: targetEntry.email, reason: "switched")
+    }
+
+    /// Step 3 backs the live token up under the account ~/.claude.json names.
+    /// Were the token another account's, that would overwrite the departing
+    /// account's own login with it: bring ~/.claude.json in line first, or
+    /// refuse. Network, so it runs before any lock; only asked when the live
+    /// token isn't the departing slot's backup.
+    private func verifyLiveOwner() throws {
+        guard let roster = try Roster.load(paths), let current = roster.slot(for: LiveIdentity.load(paths)),
+              let e = roster.entries[current], case .value(let live) = creds.readLive(),
+              let token = Credentials.accessToken(live), !token.isEmpty, !Credentials.isExpired(live),
+              creds.readSlot(current, e.email).string.flatMap(Credentials.fingerprint) != Credentials.fingerprint(live),
+              Adder.owns(token: token, email: e.email, organizationUuid: e.organizationUuid, accountUuid: e.uuid) == false
+        else { return }
+        switch try Reconciler(paths: paths).reconcile() {
+        case .adopted, .consistent: return
+        case .foreign(let email): throw ForeignLoginError(configEmail: e.email, ownerEmail: email)
+        case .unknown: throw SwapError("Claude Code's login changed while it was being checked. Nothing was changed — try again")
+        }
     }
 
     /// A slot is switchable when its backup and its profile both exist.

@@ -42,6 +42,8 @@ public struct Usage: Equatable, Sendable {
 
 public enum UsageStatus: String, Sendable {
     case ok, apiKey, reloginRequired, unavailable
+    /// Active account only: Claude Code's token is an unsaved account's, not this one's.
+    case wrongAccount
 }
 
 public struct Account: Identifiable, Equatable, Sendable {

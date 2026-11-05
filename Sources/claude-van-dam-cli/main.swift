@@ -66,7 +66,7 @@ do {
         print("decision=\(r.decision) burnRate=\(String(format: "%.4f", r.burnRate))%/s switched=\(r.switched) failure=\(r.failure ?? "-")")
     case "add":
         let r = try service.addCurrent()
-        print("slot=\(r.number) email=\(r.email) created=\(r.created) credentialChanged=\(r.credentialChanged)")
+        print("slot=\(r.number) email=\(r.email) created=\(r.created) credentialChanged=\(r.credentialChanged) fixedMismatch=\(r.fixedMismatch)")
     case "rotate":
         let r = try service.rotate()
         print("switched=\(r.switched) to=\(r.to.map(String.init) ?? "-") reason=\(r.reason)")

@@ -267,7 +267,8 @@ final class Store: ObservableObject {
             defer { adding = false }
             do {
                 let r = try await Task.detached(priority: .userInitiated) { try service.addCurrent() }.value
-                showNotice(r.created ? "Added \(r.email) as account \(r.number)" : "Saved the login for \(r.email)")
+                showNotice(r.fixedMismatch ? "Claude Code was logged in as \(r.email) — fixed"
+                           : r.created ? "Added \(r.email) as account \(r.number)" : "Saved the login for \(r.email)")
                 error = nil
             } catch {
                 self.error = error.localizedDescription
@@ -287,8 +288,16 @@ final class Store: ObservableObject {
         let service = service
         Task {
             do {
-                let baseline = try await Task.detached(priority: .userInitiated) { try service.prepareLogin() }.value
+                let (baseline, fixed) = try await Task.detached(priority: .userInitiated) { try service.prepareLogin() }.value
                 guard loginWindow === window else { return }
+                // Claude Code already held this account's token; only ~/.claude.json named another.
+                if let fixed, let email, fixed.caseInsensitiveCompare(email) == .orderedSame {
+                    cancelLogin()
+                    showNotice("Claude Code was already logged in as \(fixed) — fixed")
+                    error = nil
+                    refresh()
+                    return
+                }
                 loginBaseline = baseline
                 loginDeadline = Date().addingTimeInterval(15 * 60)
                 window.onCancel = { self.cancelLogin() }
@@ -348,7 +357,9 @@ final class Store: ObservableObject {
             }
             loginCandidate = nil
             do {
-                let r = try await Task.detached(priority: .userInitiated) { try service.addCurrent() }.value
+                // While the CLI runs, a token that isn't the account in ~/.claude.json is
+                // its login half-written: leave ~/.claude.json to the CLI.
+                let r = try await Task.detached(priority: .userInitiated) { try service.addCurrent(adoptForeign: exited) }.value
                 // A token refresh of the account we started on also changes the
                 // fingerprint: it got saved, but keep waiting for the real login.
                 let done = expected.isEmpty ? state.email != baseline.email || r.created : r.email == expected
@@ -360,6 +371,9 @@ final class Store: ObservableObject {
                 }
                 error = nil
             } catch {
+                // The CLI writes the token and ~/.claude.json separately: wait for it
+                // to finish rather than give up on it (and stop it) mid-login.
+                if error is ForeignLoginError, !exited { refresh(); return }
                 // Usually a half-written login; give it a few more reads.
                 loginFailures += 1
                 if loginFailures >= 3 {
@@ -460,6 +474,7 @@ extension Account {
         switch status {
         case .ok, .unavailable: return nil
         case .reloginRequired: return "Signed out — click to log in"
+        case .wrongAccount: return "Claude Code holds another account's login — log in again with Add account"
         case .apiKey: return "API key — no subscription limits"
         }
     }

@@ -29,6 +29,10 @@ public struct SwapService: Sendable {
                 let stored = (n == live ? creds.readLive() : creds.readSlot(n, e.email)).string
                 if row.tokenDead(storedFingerprint: stored.flatMap(Credentials.fingerprint)) { status = .reloginRequired }
             }
+            if n == live, status == .ok, let foreign = row?.foreignFingerprint,
+               foreign == creds.readLive().string.flatMap(Credentials.fingerprint) {
+                status = .wrongAccount
+            }
             let fetched = row?.fetchedAt.map { Date(timeIntervalSince1970: $0) }
             let decision = row?.decisionValue(now: t, settings: settings)
             let usage = status == .ok ? UsageParser.usage(decision, fetchedAt: fetched) : nil
@@ -49,7 +53,12 @@ public struct SwapService: Sendable {
     }
 
     /// Store the current Claude Code login (refreshes it in place when managed).
-    public func addCurrent() throws -> AddResult { try Adder(paths: paths).addCurrent() }
+    /// When the token is another saved account's, ~/.claude.json is switched to
+    /// that account (`fixedMismatch`) unless `adoptForeign` is false; otherwise
+    /// it throws `ForeignLoginError`.
+    public func addCurrent(adoptForeign: Bool = true) throws -> AddResult {
+        try Adder(paths: paths).addCurrent(adoptForeign: adoptForeign)
+    }
 
     /// Who Claude Code is logged in as and which token lineage it holds, to notice a finished login.
     public func loginState() -> LoginState {
@@ -59,13 +68,20 @@ public struct SwapService: Sendable {
 
     /// Before a new login overwrites the live credential, store the current one
     /// (it may hold a token generation its slot backup doesn't have yet).
-    public func prepareLogin() throws -> LoginState {
+    /// A token that is an unsaved account's has nothing to be saved under, so
+    /// it doesn't stop the login; one that is a saved account's is put back in
+    /// line first, and `fixed` names that account.
+    public func prepareLogin() throws -> (baseline: LoginState, fixed: String?) {
+        var fixed: String?
         if paths.unsupportedEnvironment == nil, LiveIdentity.load(paths) != nil,
            case .value(let live) = Credentials(paths: paths).readLive(),
            !live.isEmpty, !Credentials.isWiped(live), !Credentials.isAPIKey(live) {
-            _ = try addCurrent()
+            do {
+                let r = try addCurrent()
+                if r.fixedMismatch { fixed = r.email }
+            } catch is ForeignLoginError {}
         }
-        return loginState()
+        return (loginState(), fixed)
     }
 
     /// Every account with its login, for Import on another Mac. Returns the count.

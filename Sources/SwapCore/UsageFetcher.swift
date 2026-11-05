@@ -27,11 +27,13 @@ struct UsageFetcher {
         guard paths.unsupportedEnvironment == nil, let roster = try? Roster.load(paths) else { return }
         let liveSlot = roster.slot(for: LiveIdentity.load(paths))
         let wanted = roster.sequence.filter { roster.entries[$0].map { $0.kind == "oauth" } ?? false }
+        liftSupersededDeadMarks(wanted, roster: roster, liveSlot: liveSlot)
         guard let claims = reserve(wanted, roster: roster), !claims.isEmpty else { return }
         let rows = UsageRow.loadAll(paths)
         let now = Date().timeIntervalSince1970
 
         var outcomes: [Int: Outcome] = [:]
+        var foreignLive = false
         for (i, n) in claims.keys.sorted().enumerated() {
             guard let e = roster.entries[n] else { continue }
             if i > 0 { usleep(250_000) } // stagger
@@ -41,15 +43,55 @@ struct UsageFetcher {
                       !Credentials.isExpired(cred) else {
                     continue // sentinel-only: release the claim without touching the row
                 }
+                // Another account's usage must never be filed under this one.
+                let owner = liveOwnership(n, e, live: cred, token: token)
+                if owner == .foreign {
+                    outcomes[n] = .failure(kind: "foreign-token", retryAfter: nil, struckFp: Credentials.fingerprint(cred))
+                    foreignLive = true
+                    continue
+                }
                 let outcome = fetch(token: token, withPlan: wantPlan)
                 outcomes[n] = outcome
-                if case .success = outcome { resyncBackup(n, e, live: cred) }
+                if case .success = outcome, owner == .owned { resyncBackup(n, e, live: cred) }
             } else {
                 guard let cred = creds.readSlot(n, e.email).string else { continue }
                 outcomes[n] = fetchInactive(n, e, cred, withPlan: wantPlan)
             }
         }
         record(claims: claims, outcomes: outcomes, roster: roster, liveSlot: liveSlot)
+        // The token is the truth; if it is a saved account's, ~/.claude.json follows it.
+        if foreignLive { _ = try? Reconciler(paths: paths).reconcile() }
+    }
+
+    /// A dead mark binds to the token that failed. Once the slot holds another
+    /// one (a new login, a switch away that backed up the live token, an
+    /// import), it no longer applies: the same rule `snapshot` shows by.
+    private func liftSupersededDeadMarks(_ slots: [Int], roster: Roster, liveSlot: Int?) {
+        let rows = UsageRow.loadAll(paths)
+        let now = Date().timeIntervalSince1970
+        for n in slots {
+            guard let e = roster.entries[n], let row = rows[n], row.matches(e), row.authDeadStrikes >= 1,
+                  row.struckFingerprint != nil, !row.liveClaim(now: now) else { continue }
+            let stored = (n == liveSlot ? creds.readLive() : creds.readSlot(n, e.email)).string
+            if !row.tokenDead(storedFingerprint: stored.flatMap(Credentials.fingerprint)) {
+                Adder(paths: paths).clearDeadToken(n, email: e.email, organizationUuid: e.organizationUuid)
+            }
+        }
+    }
+
+    enum LiveOwnership { case backup, owned, foreign, unknown }
+
+    /// Whose is the live token? Only asked when it isn't the slot's own backup
+    /// (Claude Code rotated it, or something else wrote it), so the steady
+    /// state costs no request.
+    private func liveOwnership(_ n: Int, _ e: Roster.Entry, live: String, token: String) -> LiveOwnership {
+        let backup = creds.readSlot(n, e.email).string.flatMap(Credentials.fingerprint)
+        if let backup, backup == Credentials.fingerprint(live) { return .backup }
+        switch Adder.owns(token: token, email: e.email, organizationUuid: e.organizationUuid, accountUuid: e.uuid) {
+        case true?: return .owned
+        case false?: return .foreign
+        case nil: return .unknown
+        }
     }
 
     /// `try_fetch_usage_for_account` for an inactive slot.
@@ -95,14 +137,12 @@ struct UsageFetcher {
 
     /// `_resync_rotated_backup`: Claude Code rotated the
     /// active token, so the slot backup holds a retired generation. Copy the live
-    /// one over once the profile endpoint proves it is this slot's account.
+    /// one over; the caller has proven (profile endpoint) it is this slot's account.
     private func resyncBackup(_ n: Int, _ e: Roster.Entry, live: String) {
         guard case .value(let backup) = creds.readSlot(n, e.email),
               let liveFp = Credentials.fingerprint(live), liveFp != Credentials.fingerprint(backup),
               // Only ever forward: a plaintext-file fallback may hold an older generation.
-              Self.expiresAt(live) > Self.expiresAt(backup),
-              let token = Credentials.accessToken(live),
-              Adder.owns(token: token, email: e.email, organizationUuid: e.organizationUuid, accountUuid: e.uuid) == true
+              Self.expiresAt(live) > Self.expiresAt(backup)
         else { return }
         guard let lock = try? FileLock(paths.globalLock) else { return }
         defer { lock.release() }
@@ -296,6 +336,7 @@ struct UsageFetcher {
                 row["lastError"] = NSNull()
                 row["backoffUntil"] = NSNull()
                 row["authDeadStrikes"] = 0
+                row["foreignFingerprint"] = NSNull()
             case .failure(let kind, let retryAfter, let struckFp):
                 let failures = current.consecutiveFailures + 1
                 row["consecutiveFailures"] = failures
@@ -307,6 +348,8 @@ struct UsageFetcher {
                     row["authDeadStrikes"] = current.authDeadStrikes + 1
                     row["struckFingerprint"] = struckFp ?? NSNull()
                 }
+                // Bound to that token, so it lapses by itself once the token changes.
+                if kind == "foreign-token" { row["foreignFingerprint"] = struckFp ?? NSNull() }
             }
             accounts[String(n)] = row
         }

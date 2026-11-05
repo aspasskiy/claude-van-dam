@@ -64,6 +64,10 @@ A source build is signed ad hoc and only meant for your own Mac.
 - Claude Code's own login lives in the Keychain item `Claude Code-credentials`. Switching swaps that
   item and the `oauthAccount` block of `~/.claude.json` for a saved copy, under the same locks
   Claude Code takes, so it never writes over a token Claude Code is refreshing.
+- A login outside the app can leave those two halves naming different accounts. Whenever the token
+  isn't the saved one, the app asks the profile endpoint whose it is. If it's another saved account's,
+  `~/.claude.json` is put back in line with it; if it's an unsaved account's, the active account says
+  so instead of showing someone else's usage.
 - Saved accounts live in `~/.claude-swap-backup` (roster, profiles, usage cache) and in the login
   Keychain (service `claude-swap`, one item per account).
 - All Keychain access goes through `/usr/bin/security`, the binary those items trust, so Claude Code
@@ -86,7 +90,7 @@ endpoints that can change without notice.
 | `Sources/SwapCore` | Accounts, Keychain, locks, switching, token refresh, usage polling, auto-switch policy |
 | `Sources/ClaudeVanDam` | The app: status item, SwiftUI popover, settings menu |
 | `Sources/claude-van-dam-cli` | Terminal harness: `list`, `refresh`, `add`, `switch N`, `rotate`, `best`, `auto`, `remove N`, `export`, `import` |
-| `Tests/SwapCoreTests` | Auto-switch decision tests (`swift test`) |
+| `Tests/SwapCoreTests` | Auto-switch, usage parsing and login-repair decision tests (`swift test`) |
 | `Casks/claude-van-dam.rb` | Homebrew cask (this repo doubles as its tap) |
 | `tools/make-icon.swift` | Draws `Resources/AppIcon.png`; `build.sh` turns it into the `.icns` |
 
