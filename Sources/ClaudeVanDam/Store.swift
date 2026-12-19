@@ -33,10 +33,18 @@ final class Store: ObservableObject {
     @Published var keepAwake: Bool = UserDefaults.standard.bool(forKey: "keepAwake") {
         didSet {
             UserDefaults.standard.set(keepAwake, forKey: "keepAwake")
-            awake.set(keepAwake)
+            applyKeepAwake()
+        }
+    }
+    /// Remembered while Keep Awake is off; defaults to letting the display sleep.
+    @Published var keepAwakeMode: KeepAwakeMode = KeepAwakeMode(rawValue: UserDefaults.standard.string(forKey: "keepAwakeMode") ?? "") ?? .system {
+        didSet {
+            UserDefaults.standard.set(keepAwakeMode.rawValue, forKey: "keepAwakeMode")
+            applyKeepAwake()
         }
     }
     private let awake = KeepAwake()
+    private func applyKeepAwake() { awake.set(keepAwake ? keepAwakeMode : nil) }
 
     @Published var autoSwitch: Bool = UserDefaults.standard.bool(forKey: "autoSwitch") {
         didSet {
@@ -90,7 +98,7 @@ final class Store: ObservableObject {
             lastRefresh = Date()
             return
         }
-        awake.set(keepAwake)
+        applyKeepAwake()
         if autoSwitch {
             Notifier.requestPermission()
             let service = service, value = autoThreshold

@@ -27,7 +27,9 @@ See your limits at a glance, switch in one click, and let it switch for you befo
   Claude Code's access once you're signed in. For an email login, paste the link from the email into
   the window: it reads the code from it and enters it. A button there hands the page to your browser
   instead (for a passkey, say).
-- **Keep awake.** Stops the Mac from sleeping while work runs. The display can still turn off and lock.
+- **Keep awake.** Stops the Mac from sleeping while work runs. Under Display While Awake, choose
+  whether the display can still turn off and lock on its usual schedule (the default) or stays on.
+  Closing the lid still sleeps the Mac either way.
 
 Left-click the icon to open the popover. Right-click it for settings: Auto-Switch, Keep Awake,
 Launch at Login, the menu bar label, Export/Import and Quit.

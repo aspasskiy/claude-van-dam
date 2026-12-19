@@ -162,7 +162,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         at.submenu = sub
         menu.addItem(at)
         menu.addItem(.separator())
-        menu.addItem(item("Keep Awake", checked: store.keepAwake) { [store] in store.keepAwake.toggle() })
+        let awakeTitle = store.keepAwakeMode == .display ? "Keep Awake, Display On" : "Keep Awake"
+        menu.addItem(item(awakeTitle, checked: store.keepAwake) { [store] in store.keepAwake.toggle() })
+        let display = NSMenuItem(title: "Display While Awake", action: nil, keyEquivalent: "")
+        let displaySub = NSMenu()
+        for mode in KeepAwakeMode.allCases {
+            displaySub.addItem(item(mode.label, checked: store.keepAwakeMode == mode) { [store] in store.keepAwakeMode = mode })
+        }
+        display.submenu = displaySub
+        menu.addItem(display)
         menu.addItem(item("Launch at Login", checked: LoginItem.isEnabled) { LoginItem.setEnabled(!LoginItem.isEnabled) })
         menu.addItem(.separator())
         menu.addItem(NSMenuItem.sectionHeader(title: "Menu Bar Shows"))
@@ -285,7 +293,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let seven { tip.append("Week: \(seven)%") }
         }
 
-        if store.keepAwake { tip.append("Keeping the Mac awake") }
+        if store.keepAwake {
+            tip.append(store.keepAwakeMode == .display ? "Keeping the Mac and display awake" : "Keeping the Mac awake")
+        }
 
         let state = TrayState(five: five, seven: seven, unlimited: unlimited, dimmed: active == nil || active?.usage == nil,
                               awake: store.keepAwake, title: parts.joined(separator: " "), tip: tip.joined(separator: "\n"))
