@@ -1,148 +1,109 @@
 import SwapCore
 import SwiftUI
 
+/// Claude and Codex one above the other, made of the same parts. This file only says
+/// what goes into them; how they look is in ProviderSection, Limits, Gauges and AccountRow.
 struct PopoverView: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        let others = store.accounts.filter { !$0.active }
-        VStack(alignment: .leading, spacing: 0) {
-            header
-                .padding(.horizontal, 16)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
-
-            if let error = store.error {
-                Banner(text: error, systemImage: "exclamationmark.triangle.fill", tint: .red) { store.dismissError() }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-            if let notice = store.notice {
-                Banner(text: notice, systemImage: "checkmark.circle.fill", tint: .green, onClose: nil)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-            }
-
-            if store.accounts.isEmpty {
-                emptyState
-            } else {
-                if let active = store.active {
-                    ActiveSection(account: active)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 14)
-                }
-                Divider().padding(.horizontal, 16)
-                VStack(spacing: 2) {
-                    ForEach(others) { AccountRow(account: $0) }
-                    if let email = store.unmanagedLogin, store.loginPending == nil {
-                        UnmanagedLoginRow(email: email)
+        ScrollsWhenTall(room: room) {
+            VStack(spacing: 0) {
+                VStack(spacing: 8) {
+                    if let error = store.error {
+                        Banner(text: error, systemImage: "exclamationmark.triangle.fill", tint: Level.high.ink) { store.dismissError() }
                     }
-                    AddAccountRow()
+                    if let notice = store.notice {
+                        Banner(text: notice, systemImage: "checkmark.circle.fill", tint: Level.low.ink, onClose: nil)
+                    }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 12)
+                .padding(.top, store.error == nil && store.notice == nil ? 0 : 12)
+                ClaudeSection()
+                if let codex = store.codex {
+                    Divider().padding(.horizontal, 16)
+                    CodexSection(codex: codex)
+                }
             }
         }
-        .frame(width: 320)
+        .frame(width: 340)
         .animation(.easeInOut(duration: 0.2), value: store.notice)
         .animation(.easeInOut(duration: 0.2), value: store.error)
     }
 
-    private var header: some View {
-        HStack(spacing: 6) {
-            Text("Claude").font(.system(size: 13, weight: .semibold))
-            if let last = store.lastRefresh {
-                Text("· \(Fmt.ago(last, now: store.now))")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
-            }
-            Spacer()
-            if store.autoSwitch {
-                Label("Auto \(Int(store.autoThreshold))%", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.system(size: 10.5))
-                    .imageScale(.small)
-                    .foregroundStyle(.secondary)
-                    .help("Switches to the account with the most room at \(Int(store.autoThreshold))%, or earlier if usage is climbing fast. Right-click the menu bar icon to change.")
-            }
-            IconButton(systemImage: "arrow.clockwise", help: "Refresh", busy: store.refreshing) { store.refresh() }
-        }
+    /// The height there is, read anew with every tick: the next click can be on another screen.
+    /// An open popover is the key window; before that, its screen is the one that was clicked.
+    private var room: CGFloat {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSApplication.shared.keyWindow?.screen ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? .main
+        // The rest is for the popover's arrow.
+        return max(400, (screen?.visibleFrame.height ?? 900) - 30)
     }
-
-    private var emptyState: some View {
-        VStack(spacing: 6) {
-            if store.refreshing {
-                ProgressView().controlSize(.small)
-            } else {
-                Text("No accounts yet").font(.system(size: 12, weight: .medium))
-                Text("Click Add account below to log in")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 110)
-    }
-
 }
 
-// MARK: - Active account
+// MARK: - Claude
 
-private struct ActiveSection: View {
-    let account: Account
+private struct ClaudeSection: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
+        let active = store.active
+        ProviderSection(
+            provider: .claude,
+            account: active?.title,
+            status: !store.accounts.isEmpty ? "No active account" : store.refreshing ? "Loading…" : "No accounts yet",
+            detail: active?.subtitle,
+            plan: active?.plan,
+            add: AddAction(help: "Add account: log in with another Claude account in your browser",
+                           blocked: store.loginPending != nil, waiting: store.loginPending != nil,
+                           start: { store.logIn(email: nil) }, cancel: store.cancelLogin),
+            rows: store.accounts.filter { !$0.active }.map(row)
+        ) {
+            if store.autoSwitch {
+                Tag(text: "Auto \(Int(store.autoThreshold))%")
+                    .help("Switches to the account with the most room at \(Int(store.autoThreshold))%, or earlier if usage is climbing fast. Right-click the menu bar icon to change.")
+            }
+            if let last = store.lastRefresh {
+                Text(Fmt.ago(last, now: store.now)).font(.caption11).foregroundStyle(.secondary).help("When Claude's limits were read")
+            }
+            IconButton(systemImage: "arrow.clockwise", help: "Refresh", busy: store.refreshing) { store.refreshNow() }
+                // The glyph, not its hover circle, ends on the margin.
+                .padding(.trailing, -6)
+        } limits: {
+            if let active { limits(active) }
+        } extra: {
+            if let email = store.unmanagedLogin, store.loginPending == nil { UnmanagedLoginRow(email: email) }
+        }
+    }
+
+    @ViewBuilder private func limits(_ account: Account) -> some View {
         let usage = account.displayUsage
-        let now = store.now
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Circle().fill(Color.green).frame(width: 6, height: 6)
-                Text(account.title)
-                    .font(.system(size: 12, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                if let plan = account.plan { PlanBadge(plan: plan) }
-                if let sub = account.subtitle {
-                    Text(sub).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-
-            if let usage {
-                HStack(alignment: .top, spacing: 0) {
-                    Gauge(title: "Session", window: usage.fiveHour, weekly: false, unlimited: usage.sessionUnlimited)
-                        .frame(maxWidth: .infinity)
-                        .help(sessionHelp(usage))
-                    Gauge(title: "Week", window: usage.sevenDay, weekly: true)
-                        .frame(maxWidth: .infinity)
-                }
+        if let usage {
+            LimitsView(usage: usage, noSession: usage.sessionUnlimited, sessionHelp: sessionHelp(account, usage))
                 .opacity(account.isStale ? 0.5 : 1)
-
-                if !usage.scoped.isEmpty || usage.spend != nil {
-                    VStack(spacing: 7) {
-                        ForEach(usage.scoped) { w in
-                            LineMeter(label: w.name ?? "Model", pct: w.effectivePct(at: now),
-                                      trailing: w.resetsAt.map { Fmt.countdown(to: $0, from: now) })
-                        }
-                        if let spend = usage.spend {
-                            LineMeter(label: "Extra", pct: spend.pct,
-                                      trailing: String(format: "%.0f/%.0f %@", spend.used, spend.limit, spend.currency))
-                        }
-                    }
-                }
-
-                if let hint = paceHint(usage.sevenDay, now: now) {
-                    Text(hint)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.orange)
+            if !account.isStale {
+                if let full = usage.general.fullNote(now: store.now, brief: false) {
+                    NoteLine(full, .full)
+                } else if let hint = usage.sevenDay?.paceHint(now: store.now) {
+                    NoteLine(hint, .warning)
                 }
             }
-            if let note = account.note(now: now) {
-                Text(note).font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        switch account.status {
+        case .reloginRequired:
+            NoteLine("Signed out", .warning, button: "Log In Again") { store.logIn(email: account.email) }
+        case .wrongAccount:
+            NoteLine(account.problem ?? "", .warning, button: "Add Account") { store.logIn(email: nil) }
+        case .ok, .unavailable, .apiKey:
+            if let note = account.note(now: store.now) {
+                NoteLine(note, account.problem == nil ? .old : .warning)
+            } else if usage == nil {
+                NoteLine("No limits read yet", .old)
             }
         }
     }
 
-    private func sessionHelp(_ usage: Usage) -> String {
+    private func sessionHelp(_ account: Account, _ usage: Usage) -> String {
         if usage.sessionUnlimited { return "No 5-hour session limit on this account — only the weekly limit applies" }
         if account.plan == "Ultra" {
             return "5-hour session limit. Ultra drops it once Anthropic verifies the account; until then this limit is temporary"
@@ -150,389 +111,130 @@ private struct ActiveSection: View {
         return "5-hour session limit"
     }
 
-    private func paceHint(_ w: UsageWindow?, now: Date) -> String? {
-        guard let w, !w.hasRolled(at: now), w.pct < 100 else { return nil }
-        if w.willLastToReset == false, let end = w.projectedExhaustionAt, end > now {
-            return "At this pace the week runs out \(Fmt.clock(end, now: now))"
-        }
-        if w.aheadOfPace == true { return "Ahead of an even weekly pace" }
-        return nil
-    }
-}
-
-private struct Gauge: View {
-    let title: String
-    let window: UsageWindow?
-    let weekly: Bool
-    var unlimited = false
-    @EnvironmentObject var store: Store
-
-    var body: some View {
+    private func row(_ account: Account) -> AccountItem {
         let now = store.now
-        let pct = window?.effectivePct(at: now) ?? 0
-        let rolled = window?.hasRolled(at: now) ?? false
-        VStack(spacing: 8) {
-            ZStack {
-                Ring(pct: pct, expected: weekly && !rolled ? window?.expectedPct : nil)
-                if unlimited {
-                    Text("∞")
-                        .font(.system(size: 26, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                } else {
-                    HStack(alignment: .firstTextBaseline, spacing: 1) {
-                        Text("\(Int(pct.rounded()))")
-                            .font(.system(size: 22, weight: .semibold, design: .rounded).monospacedDigit())
-                            .contentTransition(.numericText())
-                        Text("%").font(.system(size: 11, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .frame(width: 76, height: 76)
-            VStack(spacing: 2) {
-                Text(title).font(.system(size: 11, weight: .medium))
-                Group {
-                    if unlimited {
-                        Text("no limit")
-                    } else if rolled {
-                        Text("reset")
-                    } else if let reset = window?.resetsAt {
-                        Text("\(Fmt.countdown(to: reset, from: now)) · \(Fmt.clock(reset, now: now))")
-                    } else {
-                        Text("not started")
-                    }
-                }
-                .font(.system(size: 10.5).monospacedDigit())
-                .foregroundStyle(.secondary)
-            }
-        }
-        .animation(.spring(duration: 0.5), value: pct)
-    }
-}
-
-private struct Ring: View {
-    let pct: Double
-    let expected: Double?
-    private let line: CGFloat = 5
-
-    var body: some View {
-        let fraction = min(max(pct, 0), 100) / 100
-        ZStack {
-            Circle().stroke(Color.primary.opacity(0.08), lineWidth: line)
-            Circle()
-                .trim(from: 0, to: fraction)
-                .stroke(Level(pct).color, style: StrokeStyle(lineWidth: line, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-            if let expected, expected > 0, expected < 100, pct < 100 {
-                // Even-pace marker: where usage would be if spread evenly over the week.
-                Capsule()
-                    .fill(Color.primary.opacity(0.55))
-                    .frame(width: 1.5, height: line + 4)
-                    .offset(y: -38 + line / 2)
-                    .rotationEffect(.degrees(360 * expected / 100))
-                    .help("Even pace: \(Fmt.pct(expected))")
-            }
-        }
-        .padding(line / 2)
-    }
-}
-
-private struct LineMeter: View {
-    let label: String
-    let pct: Double
-    let trailing: String?
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Text(label)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .leading)
-                .lineLimit(1)
-            Bar(pct: pct)
-            Text(Fmt.pct(pct))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
-                .frame(width: 32, alignment: .trailing)
-            if let trailing {
-                Text(trailing)
-                    .font(.system(size: 10.5).monospacedDigit())
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 52, alignment: .trailing)
-                    .lineLimit(1)
-            }
-        }
-    }
-}
-
-// MARK: - Other accounts
-
-private struct AccountRow: View {
-    let account: Account
-    @EnvironmentObject var store: Store
-    @State private var hover = false
-
-    var body: some View {
-        let now = store.now
-        let usage = account.displayUsage
-        let five = usage?.fiveHour?.effectivePct(at: now)
-        let seven = usage?.sevenDay?.effectivePct(at: now)
-        let exhausted = (usage?.tightest(at: now) ?? 0) >= 100
-        let signedOut = account.status == .reloginRequired
         let waiting = store.loginPending == account.email
-        Button {
-            if signedOut { store.logIn(email: account.email) } else { store.switchTo(account.number) }
-        } label: {
-            HStack(spacing: 10) {
-                Avatar(account: account)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(account.title)
-                            .font(.system(size: 12))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if let plan = account.plan { PlanBadge(plan: plan) }
-                        if account.disabled {
-                            Text("paused").font(.system(size: 10)).foregroundStyle(.tertiary)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    Text(waiting ? "Waiting for the browser login…" : caption(usage: usage, now: now, exhausted: exhausted) ?? " ")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(account.problem != nil ? Color.orange : Color.secondary)
-                        .lineLimit(1)
-                }
-                HStack(spacing: 6) {
-                    MiniStat(pct: five, unlimited: usage?.sessionUnlimited == true)
-                    MiniStat(pct: seven)
-                }
-                .opacity(account.isStale ? 0.5 : 1)
-                ZStack {
-                    if store.switching == account.number || waiting {
-                        ProgressView().controlSize(.mini)
-                    } else {
-                        Image(systemName: signedOut ? "person.badge.key" : "arrow.right")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .opacity(hover ? 1 : 0)
-                    }
-                }
-                .frame(width: 14)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hover ? 0.06 : 0)))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .disabled(store.switching != nil || (store.loginPending != nil && !waiting))
-        .opacity(account.disabled ? 0.55 : 1)
-        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
-        .help(signedOut ? "Log in to \(account.title) again" : "Switch to \(account.title)")
-        .contextMenu {
-            if signedOut {
-                Button("Log In Again") { store.logIn(email: account.email) }
-            } else {
-                Button("Switch to This Account") { store.switchTo(account.number) }
-            }
-            Divider()
-            Button("Remove…", role: .destructive) { store.confirmRemove(account) }
-        }
-    }
-
-    private func caption(usage: Usage?, now: Date, exhausted: Bool) -> String? {
-        if let note = account.note(now: now) { return note }
-        guard let usage else { return nil }
-        if exhausted {
-            let resets = [usage.fiveHour, usage.sevenDay].compactMap { $0 }
-                .filter { $0.effectivePct(at: now) >= 100 }.compactMap(\.resetsAt)
-            return resets.max().map { "Back in \(Fmt.countdown(to: $0, from: now))" } ?? "Limit reached"
-        }
-        if let w = usage.sevenDay, let reset = w.resetsAt, !w.hasRolled(at: now) {
-            return "Week resets in \(Fmt.countdown(to: reset, from: now))"
-        }
-        return nil
+        var item = AccountItem(id: "\(account.number)", name: account.title, hue: account.avatarHue, plan: account.plan, usage: account.displayUsage)
+        item.noSession = account.displayUsage?.sessionUnlimited == true
+        item.paused = account.disabled
+        item.old = account.isStale
+        item.signedOut = account.status == .reloginRequired
+        item.busy = store.switching == account.number || waiting
+        item.loggingIn = waiting
+        item.disabled = store.switching != nil || store.loginPending != nil
+        item.help = (item.signedOut ? "Log in to \(account.title) again" : "Switch to \(account.title)") + " (slot \(account.number))"
+        item.note = waiting ? .init("Logging in…")
+            : item.signedOut ? .init("Signed out, log in", warn: true)
+            : account.note(now: now).map { .init($0, warn: account.problem != nil) }
+            ?? account.displayUsage?.general.fullNote(now: now, brief: true).map { .init($0) }
+        item.switchTo = { store.switchTo(account.number) }
+        item.logIn = { store.logIn(email: account.email) }
+        item.remove = { store.confirmRemove(account) }
+        return item
     }
 }
 
-/// "+ Add account": runs `claude auth login` in a private login window and stores the result.
-private struct AddAccountRow: View {
-    @EnvironmentObject var store: Store
-    @State private var hover = false
+// MARK: - Codex
 
-    var body: some View {
-        let waiting = store.loginPending == ""
-        HStack(spacing: 10) {
-            Image(systemName: "plus")
-                .font(.system(size: 10, weight: .semibold))
-                .frame(width: 24, height: 24)
-                .background(Circle().strokeBorder(Color.secondary.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [2.5, 2])))
-            Text(waiting ? "Waiting for the browser login…" : "Add account")
-                .font(.system(size: 12))
-            Spacer(minLength: 0)
-            if waiting {
-                ProgressView().controlSize(.mini)
-                Button("Cancel") { store.cancelLogin() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .foregroundStyle(hover && !waiting ? Color.primary : Color.secondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(hover && !waiting ? 0.06 : 0)))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
-        .onTapGesture { if !waiting { store.logIn(email: nil) } }
-        .onHover { h in withAnimation(.easeOut(duration: 0.1)) { hover = h } }
-        .opacity(store.loginPending != nil && !waiting ? 0.4 : 1)
-        .help("Log in with another Claude account in your browser")
-    }
-}
-
-/// Claude Code is logged in as an account that isn't saved yet (a bare /login).
-private struct UnmanagedLoginRow: View {
-    let email: String
+private struct CodexSection: View {
+    let codex: CodexView
     @EnvironmentObject var store: Store
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "person.crop.circle.badge.questionmark")
-                .font(.system(size: 13))
-                .foregroundStyle(.orange)
-                .frame(width: 24, height: 24)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(email).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                Text("Logged in but not saved").font(.system(size: 10.5)).foregroundStyle(.orange)
-            }
-            Spacer(minLength: 0)
-            Button(store.adding ? "Saving…" : "Save") { store.addCurrentLogin() }
-                .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(Color.accentColor)
-                .disabled(store.adding)
+        let reading = codex.activeLimits?.reading
+        let loggedOut = !codex.readOnly && codex.active == nil
+        ProviderSection(
+            provider: .codex,
+            account: codex.active?.email ?? reading?.email,
+            status: loggedOut ? "Not logged in" : "Codex account",
+            detail: nil,
+            plan: reading?.plan ?? codex.active?.plan,
+            add: codex.readOnly ? nil
+                : AddAction(help: "Add Codex account: log in with another ChatGPT account. Codex keeps its current one until you switch",
+                            blocked: store.codexSwitching != nil || store.codexLoggingIn, waiting: store.codexLoggingIn,
+                            start: store.logInToCodex, cancel: store.cancelCodexLogin),
+            error: store.codexError,
+            dismissError: { store.codexError = nil },
+            rows: codex.others.map(row)
+        ) {
+        } limits: {
+            if !loggedOut { limits }
+        } extra: {
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
     }
-}
 
-/// Session / week as a tiny vertical pair: bar + number.
-private struct MiniStat: View {
-    let pct: Double?
-    var unlimited = false
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 3) {
-            Text(unlimited ? "∞" : pct.map(Fmt.pct) ?? "—")
-                .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                .foregroundStyle(.secondary)
-            Bar(pct: pct ?? 0, height: 3)
+    @ViewBuilder private var limits: some View {
+        let now = store.now
+        let state = codex.activeLimits
+        let reading = state?.reading
+        let old = reading.map { now.timeIntervalSince($0.fetchedAt) > 15 * 60 } ?? false
+        if let usage = reading?.usage {
+            LimitsView(usage: usage, noSession: usage.fiveHour == nil, sessionHelp: "5-hour session limit")
+                .opacity(old ? 0.5 : 1)
         }
-        .frame(width: 34)
-        .help(unlimited ? "No session limit" : "")
-    }
-}
-
-/// "Ultra", "Max", "Pro": the account's plan, from claude.ai's profile.
-private struct PlanBadge: View {
-    let plan: String
-
-    var body: some View {
-        let top = plan.lowercased() == "ultra"
-        let tint = top ? Color(red: 0.85, green: 0.47, blue: 0.34) : Color.secondary
-        Text(plan)
-            .font(.system(size: 9.5, weight: .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .background(Capsule().fill(tint.opacity(top ? 0.14 : 0.1)))
-            .fixedSize()
-            .help("\(plan) plan")
-    }
-}
-
-// MARK: - Building blocks
-
-private struct Bar: View {
-    let pct: Double
-    var height: CGFloat = 4
-
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.08))
-                if pct > 0 {
-                    Capsule()
-                        .fill(Level(pct).color)
-                        .frame(width: max(height, geo.size.width * min(pct, 100) / 100))
-                }
-            }
-        }
-        .frame(height: height)
-        .animation(.spring(duration: 0.5), value: pct)
-    }
-}
-
-private struct Avatar: View {
-    let account: Account
-
-    var body: some View {
-        Text(account.initial)
-            .font(.system(size: 11, weight: .semibold, design: .rounded))
-            .foregroundStyle(Color(hue: account.avatarHue, saturation: 0.6, brightness: 0.75))
-            .frame(width: 24, height: 24)
-            .background(Circle().fill(Color(hue: account.avatarHue, saturation: 0.5, brightness: 0.9).opacity(0.18)))
-            .help("Slot \(account.number)")
-    }
-}
-
-private struct IconButton: View {
-    let systemImage: String
-    let help: String
-    var busy = false
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            Group {
-                if busy {
-                    ProgressView().controlSize(.mini)
+        if let state {
+            if state.signedOut {
+                if codex.readOnly {
+                    NoteLine("Signed out — run codex login in Terminal", .warning)
                 } else {
-                    Image(systemName: systemImage).font(.system(size: 11, weight: .medium))
+                    NoteLine("Signed out", .warning, button: "Log In Again", action: store.logInToCodex)
                 }
+            } else if let reading {
+                if old {
+                    NoteLine("Updated \(Fmt.ago(reading.fetchedAt, now: now))", .old).help(state.error ?? "")
+                } else if let full = reading.limitNote(now: now) {
+                    NoteLine(full, .full)
+                } else if reading.usage?.labelled.isEmpty != false {
+                    NoteLine("This plan reports no limits", .info)
+                } else if let hint = reading.usage?.sevenDay?.paceHint(now: now) {
+                    NoteLine(hint, .warning)
+                }
+            } else {
+                NoteLine("Couldn't read Codex's limits", .warning).help(state.error ?? "")
             }
-            .frame(width: 22, height: 22)
-            .background(Circle().fill(Color.primary.opacity(hover ? 0.08 : 0)))
-            .contentShape(Circle())
+        } else {
+            NoteLine("Reading limits…", .old)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(.secondary)
-        .onHover { hover = $0 }
-        .help(help)
+        if store.codexSyncPending != nil, store.codexSwitching == nil {
+            NoteLine("Codex is finishing work on the previous account", .old)
+                .help("Codex's background server moves to this account as soon as none of its sessions is working")
+        }
+    }
+
+    private func row(_ account: CodexAccount) -> AccountItem {
+        let limits = codex.limits[account.id]
+        let reading = limits?.reading
+        let name = account.email ?? "Codex account"
+        var item = AccountItem(id: account.id, name: name, hue: Self.hue(account.id), plan: reading?.plan ?? account.plan, usage: reading?.usage)
+        // Plans without a session limit report only the week.
+        item.noSession = reading?.usage != nil && reading?.usage?.fiveHour == nil
+        item.old = limits?.error != nil
+        item.signedOut = limits?.signedOut == true
+        item.busy = store.codexSwitching != nil && store.codexSwitching == account.number
+        item.disabled = store.codexSwitching != nil || store.codexLoggingIn
+        item.help = item.signedOut ? "Log in to \(name) again" : "Switch Codex to \(name)"
+        item.error = limits?.error
+        item.note = limits == nil ? .init("Reading limits…")
+            : item.signedOut ? .init("Signed out, log in", warn: true)
+            : reading == nil ? .init("Couldn't read its limits", warn: true)
+            : reading?.limitNote(now: store.now, brief: true).map { .init($0) }
+        item.switchTo = { store.switchCodex(to: account) }
+        item.logIn = { store.logInToCodex() }
+        item.remove = { store.confirmRemoveCodex(account) }
+        return item
+    }
+
+    /// Stable across launches, unlike hashValue.
+    private static func hue(_ id: String) -> Double {
+        Double(id.utf8.reduce(UInt32(5381)) { $0 &* 33 &+ UInt32($1) } % 360) / 360
     }
 }
 
-private struct Banner: View {
-    let text: String
-    let systemImage: String
-    let tint: Color
-    let onClose: (() -> Void)?
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage).foregroundStyle(tint).font(.system(size: 11))
-            Text(text).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if let onClose {
-                Button(action: onClose) { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.1)))
-        .transition(.opacity)
+private extension CodexReading {
+    /// nil while there is room.
+    func limitNote(now: Date, brief: Bool = false) -> String? {
+        let windows = usage?.labelled.map(\.window) ?? []
+        if let note = windows.fullNote(now: now, brief: brief) { return note }
+        return limitReached && !windows.contains { $0.hasRolled(at: now) } ? "Limit reached" : nil
     }
 }
-

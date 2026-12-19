@@ -35,8 +35,23 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
     /// Opens an email's magic link out of sight, in a session of its own.
     private var linkReader: WKWebView?
 
+    /// A Codex sign-in page, whose server `CodexLogin` runs: only the window is needed here.
+    private let codex: Bool
+
     init(email: String?) {
         self.email = email
+        codex = false
+    }
+
+    init(codexPage: URL) {
+        email = nil
+        codex = true
+        super.init()
+        url = codexPage
+    }
+
+    func showPage() {
+        if let url { show(url) }
     }
 
     /// Starts the CLI and shows its sign-in page once $BROWSER receives it.
@@ -137,8 +152,9 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
             MainActor.assumeIsolated { self?.urlChanged(web.url) }
         }
 
-        let footer = NSHostingView(rootView: EmailLinkFooter(state: emailLink) { [weak self] text in self?.linkPasted(text) })
-        footer.sizingOptions = [.intrinsicContentSize]
+        let footer = codex ? NSView() : NSHostingView(rootView: EmailLinkFooter(state: emailLink) { [weak self] text in self?.linkPasted(text) })
+        (footer as? NSHostingView<EmailLinkFooter>)?.sizingOptions = [.intrinsicContentSize]
+        if codex { footer.heightAnchor.constraint(equalToConstant: 0).isActive = true }
         let content = NSView()
         for view in [web, footer] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -155,7 +171,7 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
         ])
 
         let window = makeWindow(content: content, size: NSSize(width: 520, height: 760))
-        window.title = email.map { "Log In as \($0)" } ?? "Log In to Claude"
+        window.title = email.map { "Log In as \($0)" } ?? (codex ? "Log In to Codex" : "Log In to Claude")
         window.subtitle = "Separate from your browser's sign-ins"
         let toolbar = NSToolbar(identifier: "login")
         toolbar.delegate = self

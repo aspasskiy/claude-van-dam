@@ -68,6 +68,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         store.cancelLogin()
+        // Here and now: a detached cancel wouldn't outlive the app.
+        store.codexLogin?.login?.cancel()
     }
 
     /// Never shown (no Dock icon), but its shortcuts make ⌘C/⌘V/⌘W work in the login window.
@@ -108,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private static func renderTray(_ button: NSStatusBarButton, appearance: NSAppearance, to url: URL) {
         guard let icon = button.image else { return }
         let title = NSMutableAttributedString(attributedString: button.attributedTitle)
-        let size = NSSize(width: 120, height: 24)
+        let size = NSSize(width: 200, height: 24)
         let image = NSImage(size: size)
         image.lockFocus()
         appearance.performAsCurrentDrawingAppearance {
@@ -177,11 +179,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for option in TrayText.allCases {
             menu.addItem(item(option.label, checked: store.trayText == option) { [store] in store.trayText = option })
         }
+        if store.codex != nil {
+            menu.addItem(item("Codex Next to Claude", checked: store.trayCodex) { [store] in store.trayCodex.toggle() })
+        }
+        menu.addItem(.separator())
+        menu.addItem(item("Show Codex", checked: store.showCodex) { [store] in store.showCodex.toggle() })
         menu.addItem(.separator())
         menu.addItem(item("Export Accounts…") { [weak self] in self?.exportAccounts() })
         menu.addItem(item("Import Accounts…") { [weak self] in self?.importAccounts() })
         menu.addItem(.separator())
-        menu.addItem(item("Refresh") { [store] in store.refresh() })
+        menu.addItem(item("Refresh") { [store] in store.refreshNow() })
         let quit = item("Quit \(AppInfo.name)") { NSApp.terminate(nil) }
         quit.keyEquivalent = "q"
         menu.addItem(quit)
@@ -261,7 +268,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let dimmed: Bool
         let awake: Bool
         let title: String
+        let codex: CodexTray?
         let tip: String
+    }
+
+    private struct CodexTray: Equatable {
+        let five: Int?
+        let week: Int?
+        let dimmed: Bool
+        let title: String
     }
 
     private var trayState: TrayState?
@@ -293,19 +308,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if let seven { tip.append("Week: \(seven)%") }
         }
 
+        var codexTray: CodexTray?
+        if let codex = store.codex, let reading = codex.activeLimits?.reading, let usage = reading.usage {
+            let week = usage.sevenDay ?? usage.scoped.first
+            if store.trayCodex {
+                var text: [String] = []
+                if mode == .account || mode == .both, let name = reading.email?.split(separator: "@").first { text.append(String(name)) }
+                if mode == .percent || mode == .both, let tight = usage.tightest(at: now) ?? week?.effectivePct(at: now) { text.append(Fmt.pct(tight)) }
+                codexTray = CodexTray(five: usage.fiveHour.map { Int($0.effectivePct(at: now).rounded()) },
+                                      week: week.map { Int($0.effectivePct(at: now).rounded()) },
+                                      dimmed: now.timeIntervalSince(reading.fetchedAt) > 15 * 60, title: text.joined(separator: " "))
+            }
+            let parts = usage.labelled.map { "\($0.label.lowercased()) \(Fmt.pct($0.window.effectivePct(at: now)))" }
+            tip.append("Codex: " + parts.joined(separator: ", "))
+        }
+
         if store.keepAwake {
             tip.append(store.keepAwakeMode == .display ? "Keeping the Mac and display awake" : "Keeping the Mac awake")
         }
 
         let state = TrayState(five: five, seven: seven, unlimited: unlimited, dimmed: active == nil || active?.usage == nil,
-                              awake: store.keepAwake, title: parts.joined(separator: " "), tip: tip.joined(separator: "\n"))
+                              awake: store.keepAwake, title: parts.joined(separator: " "), codex: codexTray, tip: tip.joined(separator: "\n"))
         guard state != trayState else { return }
         trayState = state
 
-        button.image = StatusIcon.image(fiveHour: state.five.map(Double.init), sevenDay: state.seven.map(Double.init),
-                                        sessionUnlimited: state.unlimited, dimmed: state.dimmed)
+        let claude = StatusIcon.image(fiveHour: state.five.map(Double.init), sevenDay: state.seven.map(Double.init),
+                                      sessionUnlimited: state.unlimited, dimmed: state.dimmed)
+        if let c = state.codex {
+            let bars = StatusIcon.image(fiveHour: c.five.map(Double.init), sevenDay: c.week.map(Double.init),
+                                        sessionUnlimited: c.five == nil, dimmed: c.dimmed)
+            button.image = StatusIcon.pair(claude, state.title, bars, c.title)
+        } else {
+            button.image = claude
+        }
+        button.setAccessibilityLabel(state.tip)
         button.attributedTitle = NSAttributedString(
-            string: state.title.isEmpty ? "" : " " + state.title,
+            string: state.title.isEmpty || state.codex != nil ? "" : " " + state.title,
             attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)]
         )
         button.toolTip = state.tip

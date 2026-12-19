@@ -124,6 +124,42 @@ public struct SwapService: Sendable {
         if let data = try? JSONFiles.serialize(root) { try? JSONFiles.atomicWrite(data, to: url) }
     }
 
+    // MARK: Codex
+
+    private var codexClient: CodexClient { CodexClient(home: paths.home) }
+    private var codexAccounts: CodexAccounts { CodexAccounts(codexHome: codexClient.codexHome, root: paths.codexDir) }
+
+    /// Codex's accounts. No network.
+    public func codex() throws -> CodexState {
+        guard codexClient.executable() != nil else { return .unavailable }
+        return try codexAccounts.state()
+    }
+
+    /// Plan and limits, asked of Codex itself; takes a few seconds. `number` nil is the active account.
+    public func readCodex(_ number: Int? = nil) throws -> CodexReadResult {
+        guard let number else {
+            defer { try? codexAccounts.backUpLive() }
+            return try codexClient.read()
+        }
+        return try codexAccounts.withSavedHome(number) { try codexClient.read(savedHome: $0) }
+    }
+
+    /// Opens a sign-in; blocks for a few seconds. Nothing changes until it finishes.
+    public func startCodexLogin() throws -> CodexLogin { try CodexLogin(client: codexClient, accounts: codexAccounts) }
+
+    /// Makes a saved account Codex's login. Returns the id to pass to `syncCodexDaemon`.
+    public func switchCodex(to number: Int) throws -> String { try codexAccounts.activate(number).accountID }
+
+    /// Brings Codex's background server, where terminal sessions run, to the
+    /// account it was switched to. false = it's working; try again later.
+    public func syncCodexDaemon(to accountID: String) throws -> Bool {
+        // Switched again meanwhile: that switch has a sync of its own.
+        guard codexAccounts.liveIdentity()?.accountID == accountID else { return true }
+        return try CodexDaemon(codexHome: codexClient.codexHome).sync(to: accountID) != .busy
+    }
+
+    public func removeCodex(_ number: Int) throws { try codexAccounts.remove(number) }
+
     public func switchTo(_ n: Int) throws -> SwitchResult { try Switcher(paths: paths).perform(target: n) }
     public func rotate() throws -> SwitchResult { try Switcher(paths: paths).rotate() }
     public func best() throws -> SwitchResult { try Switcher(paths: paths).best() }

@@ -17,7 +17,50 @@ usage: claude-van-dam-cli <command>
   remove <n>           delete account n's saved login
   export <file>        write every account (with its login) to a file
   import <file>        add accounts from an export
+  codex                Codex's accounts and limits, asked of the codex CLI
+  codex add            log in to another ChatGPT account: prints the page to open
+  codex switch <n>     make saved Codex account n the one Codex uses
+  codex remove <n>     delete saved Codex account n's login
 """
+
+func codex(_ args: [String]) throws {
+    func show(_ name: String, _ result: Result<CodexReadResult, Error>) {
+        switch result {
+        case .success(.reading(let r)):
+            print("\(name)  \(r.email ?? "-")  plan=\(r.plan ?? "-")  5h \(pct(r.usage?.fiveHour))  7d \(pct(r.usage?.sevenDay))  limitReached=\(r.limitReached)")
+            for w in r.usage?.scoped ?? [] { print("    \(w.name ?? "-") \(pct(w))") }
+        case .success(.signedOut): print("\(name)  signed out")
+        case .failure(let e): print("\(name)  \(e.localizedDescription)")
+        }
+    }
+    func sync(_ account: String) throws {
+        print(try service.syncCodexDaemon(to: account) ? "Codex's background server follows" : "Codex's background server is busy on the previous account")
+    }
+    switch args.first {
+    case nil:
+        switch try service.codex() {
+        case .unavailable: print("no codex here, or it has no ChatGPT login")
+        case .readOnly: show("*", Result { try service.readCodex() })
+        case .accounts(let list):
+            if list.isEmpty { print("codex isn't logged in") }
+            for a in list { show((a.active ? "*" : " ") + (a.number.map(String.init) ?? "-"), Result { try service.readCodex(a.active ? nil : a.number) }) }
+        }
+    case "add":
+        let login = try service.startCodexLogin()
+        print("open \(login.url.absoluteString)")
+        let r = try login.finish()
+        print("\(r.created ? "added" : "logged in again:") \(r.number) \(r.email ?? "-")\(r.active ? " (active)" : "")")
+        if r.active { try sync(r.accountID) }
+    case "switch" where args.count == 2 && Int(args[1]) != nil:
+        let account = try service.switchCodex(to: Int(args[1])!)
+        print("switched")
+        try sync(account)
+    case "remove" where args.count == 2 && Int(args[1]) != nil:
+        try service.removeCodex(Int(args[1])!)
+        print("removed")
+    default: print(usage)
+    }
+}
 
 func pct(_ w: UsageWindow?) -> String { w.map { "\(Int($0.pct.rounded()))%" } ?? "—" }
 
@@ -73,6 +116,8 @@ do {
     case "best":
         let r = try service.best()
         print("switched=\(r.switched) to=\(r.to.map(String.init) ?? "-") reason=\(r.reason)")
+    case "codex":
+        try codex(Array(CommandLine.arguments.dropFirst(2)))
     case "help", "-h", "--help":
         print(usage)
     default:

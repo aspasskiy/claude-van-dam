@@ -64,6 +64,28 @@ final class Store: ObservableObject {
     /// One "all accounts are at the limit" alert per episode.
     private var exhaustedNotified = false
 
+    /// Codex's accounts and limits (Store+Codex.swift); nil when there is no Codex to show.
+    @Published var codex: CodexView?
+    /// A failed switch or login. Kept out of `error`, which every Claude refresh clears.
+    @Published var codexError: String?
+    /// The saved account being switched to.
+    @Published var codexSwitching: Int?
+    @Published var codexLoggingIn = false
+    /// The workspace Codex's background server has yet to move to: it's busy on the previous account.
+    @Published var codexSyncPending: String?
+    @Published var showCodex: Bool = UserDefaults.standard.object(forKey: "showCodex") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(showCodex, forKey: "showCodex")
+            if showCodex { refreshCodex() } else { codex = nil; codexError = nil }
+        }
+    }
+    @Published var trayCodex: Bool = UserDefaults.standard.object(forKey: "trayCodex") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(trayCodex, forKey: "trayCodex") }
+    }
+    var codexRefresh: Task<Void, Never>?
+    var codexSyncing = false
+    var codexLogin: CodexLoginSession?
+
     @Published var trayText: TrayText = TrayText(rawValue: UserDefaults.standard.string(forKey: "trayText") ?? "") ?? .percent {
         didSet { UserDefaults.standard.set(trayText.rawValue, forKey: "trayText") }
     }
@@ -73,12 +95,13 @@ final class Store: ObservableObject {
             guard popoverVisible, !oldValue else { return }
             now = Date()
             refresh()
+            refreshCodex(olderThan: 60)
         }
     }
 
     var active: Account? { accounts.first { $0.active } }
 
-    private let service = SwapService()
+    let service = SwapService()
     /// The usage store decides which accounts are due, so polling every 60 s
     /// doesn't mean an API call per account every 60 s.
     private let refreshInterval = 60
@@ -95,6 +118,7 @@ final class Store: ObservableObject {
     func start() {
         if Self.demo {
             accounts = Demo.snapshot().accounts
+            codex = .demo
             lastRefresh = Date()
             return
         }
@@ -105,6 +129,7 @@ final class Store: ObservableObject {
             Task.detached { service.setAutoSwitchThreshold(value) }
         }
         refresh()
+        refreshCodex()
         let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -117,7 +142,14 @@ final class Store: ObservableObject {
         // Countdowns only need per-second precision while someone is looking.
         if popoverVisible || ticks % 30 == 0 { now = Date() }
         if ticks % 2 == 0 { checkActiveAccountChange(); checkLogin() }
-        if ticks % refreshInterval == 0 { refresh() }
+        if ticks % 5 == 0 { syncCodexServer() }
+        if ticks % refreshInterval == 0 { refresh(); refreshCodex(olderThan: 300, others: 900) }
+    }
+
+    /// The Refresh button and menu item.
+    func refreshNow() {
+        refresh()
+        refreshCodex()
     }
 
     func refresh() {
@@ -227,7 +259,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func showNotice(_ text: String) {
+    func showNotice(_ text: String) {
         notice = text
         noticeTask?.cancel()
         noticeTask = Task {
@@ -461,21 +493,17 @@ enum LoginItem {
 extension Account {
     var title: String { alias ?? email }
 
+    /// Distinct hue per slot, so same-initial accounts still look different.
+    var avatarHue: Double {
+        let palette: [Double] = [0.62, 0.40, 0.08, 0.88, 0.53, 0.75, 0.15, 0.97]
+        return palette[(number - 1 + palette.count) % palette.count]
+    }
+
     var subtitle: String? {
         var parts: [String] = []
         if alias != nil { parts.append(email) }
         if !organizationName.isEmpty, organizationName != "\(email)'s Organization" { parts.append(organizationName) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
-    var initial: String {
-        String(title.first(where: { $0.isLetter || $0.isNumber }) ?? "?").uppercased()
-    }
-
-    /// Distinct hue per slot, so same-initial accounts still look different.
-    var avatarHue: Double {
-        let palette: [Double] = [0.62, 0.40, 0.08, 0.88, 0.53, 0.75, 0.15, 0.97]
-        return palette[(number - 1 + palette.count) % palette.count]
     }
 
     var problem: String? {

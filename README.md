@@ -2,7 +2,7 @@
 
 <h1 align="center">Claude Van Dam</h1>
 
-<p align="center">A macOS menu bar app for people with more than one Claude account.<br>
+<p align="center">A macOS menu bar app for people with more than one Claude or Codex account.<br>
 See your limits at a glance, switch in one click, and let it switch for you before a session runs dry.</p>
 
 <p align="center">
@@ -13,8 +13,8 @@ See your limits at a glance, switch in one click, and let it switch for you befo
 ## Features
 
 - **Limits in the menu bar.** Two bars, one for the 5-hour session and one for the week, plus the
-  tighter of the two as a number. A verified Ultra account has no 5-hour limit, so it gets a single
-  bar for the week and its Session gauge shows ∞. ![Menu bar](docs/screenshots/tray-dark.png)
+  tighter of the two as a number; Codex gets the same beside them, after a `>`. An account without
+  a 5-hour limit (a verified Ultra) gets a single bar and a single ring for the week. ![Menu bar](docs/screenshots/tray-dark.png)
 - **Plan badges.** Each account shows its plan (Ultra, Max, Pro, …) as claude.ai names it.
 - **One-click switching.** Click an account to make it Claude Code's login. Running sessions pick it
   up within about 30 seconds.
@@ -27,12 +27,18 @@ See your limits at a glance, switch in one click, and let it switch for you befo
   Claude Code's access once you're signed in. For an email login, paste the link from the email into
   the window: it reads the code from it and enters it. A button there hands the page to your browser
   instead (for a passkey, say).
+- **Codex accounts.** If [Codex](https://github.com/openai/codex) is on this Mac, its plan and limits
+  show below your Claude accounts and next to them in the menu bar. Add more ChatGPT accounts and
+  click one to switch; settings and history stay shared. Sessions in Codex's background server move
+  over once none of them is working; the ChatGPT app and other open `codex` windows need
+  a restart (until then they stay on the old account, or say you signed in to another one).
+  There is no auto-switch for Codex. Turn it all off with Show Codex in the right-click menu.
 - **Keep awake.** Stops the Mac from sleeping while work runs. Under Display While Awake, choose
   whether the display can still turn off and lock on its usual schedule (the default) or stays on.
   Closing the lid still sleeps the Mac either way.
 
 Left-click the icon to open the popover. Right-click it for settings: Auto-Switch, Keep Awake,
-Launch at Login, the menu bar label, Export/Import and Quit.
+Launch at Login, the menu bar label, Show Codex, Export/Import and Quit.
 
 ## Install
 
@@ -78,12 +84,21 @@ A source build is signed ad hoc and only meant for your own Mac.
   processes of your user can see in `ps` for that moment.
 - Usage comes from `api.anthropic.com/api/oauth/usage`, polled every 1–30 minutes per account
   (faster for the active account near the threshold, slower after a 429).
-- The only network traffic is to Anthropic: the usage and profile endpoints on `api.anthropic.com`
-  and the OAuth token endpoint on `platform.claude.com`.
+- Codex's limits come from Codex itself: about every 5 minutes, and when you open the popover, the app
+  runs `codex app-server` and asks it for the account and its rate limits; no model is called. Other
+  saved accounts are read every 15 minutes.
+- Each saved Codex account has a folder of its own with its login, readable only by you, and Codex
+  itself renews the login there. Switching copies `~/.codex/auth.json` back to the account you leave
+  and puts the other one in its place, under Codex's own file locks. It isn't available when Codex
+  keeps its login in the Keychain (`cli_auth_credentials_store`).
+- Export and import cover Claude accounts only.
+- The app's own network traffic is only to Anthropic: the usage and profile endpoints on
+  `api.anthropic.com` and the OAuth token endpoint on `platform.claude.com`. The `codex` process it
+  starts talks to OpenAI.
 - `CLAUDE_CONFIG_DIR` profiles aren't supported: with it set, the app won't fetch, switch or change accounts.
 
-This is an unofficial tool, not affiliated with or endorsed by Anthropic. It relies on undocumented
-endpoints that can change without notice.
+This is an unofficial tool, not affiliated with or endorsed by Anthropic or OpenAI. It relies on
+undocumented endpoints that can change without notice.
 
 ## Development
 
@@ -91,8 +106,8 @@ endpoints that can change without notice.
 | --- | --- |
 | `Sources/SwapCore` | Accounts, Keychain, locks, switching, token refresh, usage polling, auto-switch policy |
 | `Sources/ClaudeVanDam` | The app: status item, SwiftUI popover, settings menu |
-| `Sources/claude-van-dam-cli` | Terminal harness: `list`, `refresh`, `add`, `switch N`, `rotate`, `best`, `auto`, `remove N`, `export`, `import` |
-| `Tests/SwapCoreTests` | Auto-switch, usage parsing and login-repair decision tests (`swift test`) |
+| `Sources/claude-van-dam-cli` | Terminal harness: `list`, `refresh`, `add`, `switch N`, `rotate`, `best`, `auto`, `remove N`, `export`, `import`, `codex` |
+| `Tests/SwapCoreTests` | Auto-switch, usage parsing, login-repair and Codex tests (`swift test`) |
 | `Casks/claude-van-dam.rb` | Homebrew cask (this repo doubles as its tap) |
 | `tools/make-icon.swift` | Draws `Resources/AppIcon.png`; `build.sh` turns it into the `.icns` |
 

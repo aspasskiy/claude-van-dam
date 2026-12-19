@@ -30,6 +30,7 @@ struct Paths {
     var configsDir: URL { backupRoot.appendingPathComponent("configs") }
     var credentialsDir: URL { backupRoot.appendingPathComponent("credentials") }
     var cacheDir: URL { backupRoot.appendingPathComponent("cache") }
+    var codexDir: URL { backupRoot.appendingPathComponent("codex") }
     var usageFile: URL { cacheDir.appendingPathComponent("usage.json") }
     var usageLock: URL { cacheDir.appendingPathComponent(".usage.lock") }
 

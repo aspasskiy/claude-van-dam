@@ -23,4 +23,19 @@ public enum Demo {
             account(3, "side@example.com", usage(100, 1.2, 88, 19), plan: "Pro"),
         ])
     }
+
+    public static func codex(now: Date = Date()) -> (accounts: [CodexAccount], readings: [String: CodexReading]) {
+        func window(_ pct: Double, resetsIn hours: Double) -> UsageWindow {
+            UsageWindow(name: nil, pct: pct, resetsAt: now.addingTimeInterval(hours * 3600),
+                        expectedPct: nil, aheadOfPace: nil, projectedExhaustionAt: nil, willLastToReset: nil)
+        }
+        func reading(_ email: String, _ plan: String, _ five: UsageWindow?, _ seven: UsageWindow) -> CodexReading {
+            CodexReading(email: email, plan: plan, usage: Usage(fiveHour: five, sevenDay: seven, scoped: [], spend: nil),
+                         limitReached: false, fetchedAt: now.addingTimeInterval(-90))
+        }
+        return ([CodexAccount(id: "1", number: 1, email: "work@example.com", plan: "Plus", active: true),
+                 CodexAccount(id: "2", number: 2, email: "personal@example.com", plan: "Pro", active: false)],
+                ["1": reading("work@example.com", "Plus", window(18, resetsIn: 3.4), window(46, resetsIn: 78)),
+                 "2": reading("personal@example.com", "Pro", nil, window(7, resetsIn: 120))])
+    }
 }
