@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             .store(in: &cancellables)
 
         store.start()
+        if !Store.demo, Self.argument("--render") == nil { LoginItem.migrate() }
         updateButton()
         NSApp.mainMenu = Self.mainMenu()
 
@@ -173,7 +174,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         display.submenu = displaySub
         menu.addItem(display)
-        menu.addItem(item("Launch at Login", checked: LoginItem.isEnabled) { LoginItem.setEnabled(!LoginItem.isEnabled) })
+        menu.addItem(item("Launch at Login", checked: LoginItem.isEnabled) {
+            do { try LoginItem.setEnabled(!LoginItem.isEnabled) } catch { Self.alert("Couldn't change Launch at Login", error.localizedDescription) }
+        })
         menu.addItem(.separator())
         menu.addItem(NSMenuItem.sectionHeader(title: "Menu Bar Shows"))
         for option in TrayText.allCases {
