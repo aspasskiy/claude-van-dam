@@ -1,6 +1,6 @@
 cask "claude-van-dam" do
-  version "1.2.1"
-  sha256 "19edbd9f67a013bb630a17e777c7e7154fca3cd0eaebed78b42f307abe5fa340"
+  version "1.3.0"
+  sha256 "eb339ddb2318da918ec0ad45cdebc673cad43a80de9cf434fc7fca8a38409169"
 
   url "https://github.com/aspasskiy/claude-van-dam/releases/download/v#{version}/Claude-Van-Dam-#{version}.zip"
   name "Claude Van Dam"
