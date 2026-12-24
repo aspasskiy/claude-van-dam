@@ -22,11 +22,15 @@ See your limits at a glance, switch in one click, and let it switch for you befo
   before the next check), the app moves to the account with the most headroom and sends a
   notification. You can set the threshold to 90, 95, 98 or 99%.
 - **Fresh tokens.** Expired logins on inactive accounts are renewed, so their numbers stay current.
-- **Accounts.** Add one, log back in to a signed-out account, remove one, and export or import the
-  whole set. Logging in opens a private window that uses none of your browser's sign-ins and approves
+- **Accounts.** Add one, log back in to a signed-out account, remove one, or export a
+  login for another machine. Logging in opens a private window that uses none of your browser's sign-ins and approves
   Claude Code's access once you're signed in. For an email login, paste the link from the email into
   the window: it reads the code from it and enters it. A button there hands the page to your browser
   instead (for a passkey, say).
+- **Export a login.** Right-click an account, or use Export Login in the settings menu, and log in once
+  more: the file gets that new login, for Claude Van Dam on another Mac or Claude Code on a Linux
+  server. This Mac keeps its own, so neither signs the other out. Use each file on one machine only,
+  and treat it like a password.
 - **Codex accounts.** If [Codex](https://github.com/openai/codex) is on this Mac, its plan and limits
   show below your Claude accounts and next to them in the menu bar. Add more ChatGPT accounts and
   click one to switch; settings and history stay shared. Sessions in Codex's background server move
@@ -38,7 +42,7 @@ See your limits at a glance, switch in one click, and let it switch for you befo
   Closing the lid still sleeps the Mac either way.
 
 Left-click the icon to open the popover. Right-click it for settings: Auto-Switch, Keep Awake,
-Launch at Login, the menu bar label, Show Codex, Export/Import and Quit.
+Launch at Login, the menu bar label, Show Codex, Export Login, Import Accounts and Quit.
 
 ## Install
 
@@ -91,7 +95,8 @@ A source build is signed ad hoc and only meant for your own Mac.
   itself renews the login there. Switching copies `~/.codex/auth.json` back to the account you leave
   and puts the other one in its place, under Codex's own file locks. It isn't available when Codex
   keeps its login in the Keychain (`cli_auth_credentials_store`).
-- Export and import cover Claude accounts only.
+- An exported login is made with a throwaway `CLAUDE_CONFIG_DIR`, and this Mac's copy of it is deleted
+  once the file is written. Export and import cover Claude accounts only.
 - The app's own network traffic is only to Anthropic: the usage and profile endpoints on
   `api.anthropic.com` and the OAuth token endpoint on `platform.claude.com`. The `codex` process it
   starts talks to OpenAI.
@@ -106,8 +111,8 @@ undocumented endpoints that can change without notice.
 | --- | --- |
 | `Sources/SwapCore` | Accounts, Keychain, locks, switching, token refresh, usage polling, auto-switch policy |
 | `Sources/ClaudeVanDam` | The app: status item, SwiftUI popover, settings menu |
-| `Sources/claude-van-dam-cli` | Terminal harness: `list`, `refresh`, `add`, `switch N`, `rotate`, `best`, `auto`, `remove N`, `export`, `import`, `codex` |
-| `Tests/SwapCoreTests` | Auto-switch, usage parsing, login-repair and Codex tests (`swift test`) |
+| `Sources/claude-van-dam-cli` | Terminal harness: `list`, `refresh`, `add`, `switch N`, `rotate`, `best`, `auto`, `remove N`, `import`, `codex` |
+| `Tests/SwapCoreTests` | Auto-switch, usage parsing, login-repair, login export and Codex tests (`swift test`) |
 | `Casks/claude-van-dam.rb` | Homebrew cask (this repo doubles as its tap) |
 | `tools/make-icon.swift` | Draws `Resources/AppIcon.png`; `build.sh` turns it into the `.icns` |
 

@@ -15,7 +15,6 @@ usage: claude-van-dam-cli <command>
   auto [--threshold N] [--go]
                        what auto-switch would do now; --go actually switches
   remove <n>           delete account n's saved login
-  export <file>        write every account (with its login) to a file
   import <file>        add accounts from an export
   codex                Codex's accounts and limits, asked of the codex CLI
   codex add            log in to another ChatGPT account: prints the page to open
@@ -95,8 +94,6 @@ do {
     case "switch":
         let r = try service.switchTo(slot(1))
         print("switched=\(r.switched) from=\(r.from.map(String.init) ?? "-") to=\(r.to.map(String.init) ?? "-") reason=\(r.reason)")
-    case "export":
-        print("exported \(try service.exportAccounts(to: file(1)))")
     case "import":
         let r = try service.importAccounts(from: file(1))
         print("imported=\(r.imported) replaced=\(r.replaced) skipped=\(r.skipped) liveReplaced=\(r.liveReplaced)")

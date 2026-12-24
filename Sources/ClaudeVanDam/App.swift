@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         store.cancelLogin()
+        store.cancelExport()
         // Here and now: a detached cancel wouldn't outlive the app.
         store.codexLogin?.login?.cancel()
     }
@@ -188,7 +189,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Show Codex", checked: store.showCodex) { [store] in store.showCodex.toggle() })
         menu.addItem(.separator())
-        menu.addItem(item("Export Accounts…") { [weak self] in self?.exportAccounts() })
+        if store.exporting != nil {
+            menu.addItem(item("Cancel Login Export") { [store] in store.cancelExport() })
+        } else {
+            let export = NSMenuItem(title: "Export Login", action: nil, keyEquivalent: "")
+            let exportSub = NSMenu()
+            for account in store.accounts where account.status != .apiKey {
+                exportSub.addItem(item("\(account.title)…") { [store] in ExportPanel.run(account, store) })
+            }
+            export.submenu = exportSub
+            export.isEnabled = !exportSub.items.isEmpty
+            menu.addItem(export)
+        }
         menu.addItem(item("Import Accounts…") { [weak self] in self?.importAccounts() })
         menu.addItem(.separator())
         menu.addItem(item("Refresh") { [store] in store.refreshNow() })
@@ -199,25 +211,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
-    }
-
-    private func exportAccounts() {
-        let panel = NSSavePanel()
-        let day = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate])
-        panel.nameFieldStringValue = "\(AppInfo.name) accounts \(day).json"
-        panel.allowedContentTypes = [.json]
-        panel.message = "The file holds your Claude logins in plain text. Keep it private, and after moving "
-            + "to another Mac stop using these accounts here — a login refreshed on one Mac signs the other out."
-        NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let service = SwapService()
-        Task {
-            let result = await Task.detached { Result { try service.exportAccounts(to: url) } }.value
-            switch result {
-            case .success(let n): Self.alert("Exported \(n) account\(n == 1 ? "" : "s")", url.path)
-            case .failure(let e): Self.alert("Export failed", e.localizedDescription)
-            }
-        }
     }
 
     private func importAccounts() {

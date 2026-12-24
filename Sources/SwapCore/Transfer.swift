@@ -1,79 +1,12 @@
 import Foundation
 
-/// Export / import: a portable JSON envelope, version 1. The file holds live login tokens in
-/// plain text, written 0600.
+/// Import of a portable JSON envelope, version 1: one account from `SeparateLogin`,
+/// or all of them from the export of 1.2.1 and earlier.
 struct Transfer {
     let paths: Paths
     var creds: Credentials { Credentials(paths: paths) }
 
     static let formatVersion = 1
-
-    // MARK: Export
-
-    func export() throws -> (data: Data, count: Int) {
-        guard let roster = try Roster.load(paths), !roster.entries.isEmpty else {
-            throw SwapError("No accounts to export")
-        }
-        let live = LiveIdentity.load(paths)
-        var payload: [[String: Any]] = []
-        for n in roster.entries.keys.sorted() {
-            guard let e = roster.entries[n] else { continue }
-            let credText: String?
-            let configData: Data?
-            if let live, live.email == e.email, live.organizationUuid == e.organizationUuid {
-                switch creds.readLive() {
-                case .value(let v) where !v.isEmpty: credText = v
-                case .unavailable: throw SwapError("Keychain is unavailable — unlock it and try again")
-                default: throw SwapError("Can't read the live login for \(e.email)")
-                }
-                configData = FileManager.default.contents(atPath: paths.globalConfig.path)
-            } else {
-                switch creds.readSlot(n, e.email) {
-                case .value(let v): credText = v
-                case .unavailable: throw SwapError("Keychain is unavailable — unlock it and try again")
-                case .absent: credText = nil
-                }
-                configData = FileManager.default.contents(atPath: paths.slotConfig(n, e.email).path)
-            }
-            guard let credText, let configData, !configData.isEmpty else { continue }
-            guard let config = JSONFiles.object(configData), let oauthAccount = config["oauthAccount"] as? [String: Any] else {
-                throw SwapError("The saved profile of \(e.email) is unreadable")
-            }
-            var entry: [String: Any] = [
-                "number": n,
-                "email": e.email,
-                "uuid": e.uuid,
-                "organizationUuid": e.organizationUuid,
-                "organizationName": e.organizationName,
-                "added": e.added,
-                "config": ["oauthAccount": oauthAccount],
-            ]
-            if Credentials.isAPIKey(credText.trimmingCharacters(in: .whitespacesAndNewlines)) {
-                entry["credentials"] = credText.trimmingCharacters(in: .whitespacesAndNewlines)
-                entry["kind"] = "api_key"
-            } else {
-                guard let obj = JSONFiles.object(Data(credText.utf8)) else {
-                    throw SwapError("The saved login of \(e.email) is unreadable")
-                }
-                entry["credentials"] = obj["claudeAiOauth"].map { ["claudeAiOauth": $0] } ?? obj
-            }
-            if let alias = e.alias { entry["alias"] = alias }
-            payload.append(entry)
-        }
-        guard !payload.isEmpty else { throw SwapError("No exportable accounts") }
-        let exported = Set(payload.compactMap { $0["number"] as? Int })
-        let active = roster.activeHint.flatMap { exported.contains($0) ? $0 : nil }
-        let envelope: [String: Any] = [
-            "version": Self.formatVersion,
-            "exportedAt": ISODate.nowUTC(),
-            "exportedFrom": "macos",
-            "swapVersion": "\(AppInfo.slug)-\(AppInfo.version)",
-            "encrypted": false,
-            "activeAccountNumber": active ?? NSNull(),
-            "accounts": payload,
-        ]
-        return (try JSONFiles.serialize(envelope), payload.count)
-    }
 
     // MARK: Import — new accounts, and replacing slots
     // whose refresh token is dead. A healthy slot is never overwritten.

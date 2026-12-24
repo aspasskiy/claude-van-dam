@@ -18,6 +18,10 @@ final class Store: ObservableObject {
     /// Login in progress: "" for a new account, else the email being re-logged.
     @Published private(set) var loginPending: String?
     @Published private(set) var adding = false
+    /// The account a separate login is being made for, to export.
+    @Published private(set) var exporting: String?
+    private var exportWindow: LoginWindow?
+    private var exportLogin: SeparateLogin?
     private var loginWindow: LoginWindow?
     /// The CLI finished, so the login it left is the result.
     private var loginExited = false
@@ -321,7 +325,7 @@ final class Store: ObservableObject {
     /// window and stores whatever account it ends up logged in as.
     func logIn(email: String?) {
         guard !Self.demo else { return }
-        guard loginPending == nil, !adding else { return }
+        guard loginPending == nil, !adding, exporting == nil else { return }
         loginPending = email ?? ""
         let window = LoginWindow(email: email)
         loginWindow = window
@@ -423,6 +427,69 @@ final class Store: ObservableObject {
             }
             refresh()
         }
+    }
+
+    // MARK: Export
+
+    /// Logs in to the account once more, apart from the login used here, and writes that one to `url`.
+    func exportLogin(_ account: Account, as format: SeparateLogin.Format, to url: URL) {
+        guard !Self.demo, exporting == nil, loginPending == nil else { return }
+        exporting = account.email
+        Task {
+            do {
+                let login = try SeparateLogin()
+                exportLogin = login
+                let window = LoginWindow(email: account.email, configDir: login.configDir)
+                exportWindow = window
+                window.onCancel = { self.cancelExport() }
+                window.onExit = { status, output in
+                    guard status == 0 else {
+                        self.cancelExport()
+                        self.error = output.isEmpty ? "The login didn't finish" : output
+                        return
+                    }
+                    Task {
+                        let result = await Task.detached { Result { try login.save(account, as: format, to: url) } }.value
+                        self.cancelExport()
+                        switch result {
+                        case .success:
+                            self.error = nil
+                            Self.showExported(account, format, url)
+                        case .failure(let e): self.error = e.localizedDescription
+                        }
+                    }
+                }
+                do { try await window.start() } catch {
+                    guard exportWindow === window else { return }
+                    throw error
+                }
+            } catch {
+                cancelExport()
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Also the end of a finished export: this Mac keeps no copy of that login.
+    func cancelExport() {
+        exportWindow?.close()
+        exportWindow = nil
+        exportLogin?.discard()
+        exportLogin = nil
+        exporting = nil
+    }
+
+    private static func showExported(_ account: Account, _ format: SeparateLogin.Format, _ url: URL) {
+        let alert = NSAlert()
+        alert.messageText = "Exported a login for \(account.title)"
+        alert.informativeText = (format == .app
+            ? "On the other Mac, right-click \(AppInfo.name) and choose Import Accounts…"
+            : "On the server, save the file as ~/.claude/.credentials.json and run chmod 600 on it. It replaces the login there.")
+            + "\n\nUse it on one machine only, and delete the file afterwards: whoever has it can use this account."
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Show in Finder")
+        NSApp.activate()
+        if alert.runModal() == .alertSecondButtonReturn { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
     /// A /login in Claude Code (or another switcher) rewrites

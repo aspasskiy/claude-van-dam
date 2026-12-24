@@ -55,7 +55,7 @@ private struct ClaudeSection: View {
             detail: active?.subtitle,
             plan: active?.plan,
             add: AddAction(help: "Add account: log in with another Claude account in your browser",
-                           blocked: store.loginPending != nil, waiting: store.loginPending != nil,
+                           blocked: store.loginPending != nil || store.exporting != nil, waiting: store.loginPending != nil,
                            start: { store.logIn(email: nil) }, cancel: store.cancelLogin),
             rows: store.accounts.filter { !$0.active }.map(row)
         ) {
@@ -130,6 +130,9 @@ private struct ClaudeSection: View {
         item.switchTo = { store.switchTo(account.number) }
         item.logIn = { store.logIn(email: account.email) }
         item.remove = { store.confirmRemove(account) }
+        if account.status != .apiKey, store.exporting == nil, store.loginPending == nil {
+            item.export = { ExportPanel.run(account, store) }
+        }
         return item
     }
 }

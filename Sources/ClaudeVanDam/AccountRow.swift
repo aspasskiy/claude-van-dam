@@ -32,6 +32,8 @@ struct AccountItem: Identifiable {
     var switchTo: () -> Void = {}
     var logIn: () -> Void = {}
     var remove: () -> Void = {}
+    /// nil where there's nothing to export, as for Codex.
+    var export: (() -> Void)?
 
     var week: UsageWindow? { usage?.sevenDay ?? usage?.scoped.first }
 }
@@ -118,6 +120,7 @@ private struct AccountRow: View {
             } else {
                 Button("Switch to This Account", action: item.switchTo)
             }
+            if let export = item.export { Button("Export Login…", action: export) }
             Divider()
             Button("Remove…", role: .destructive, action: item.remove)
         }

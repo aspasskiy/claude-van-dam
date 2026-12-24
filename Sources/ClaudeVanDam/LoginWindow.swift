@@ -16,6 +16,8 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
     var onExit: ((Int32, String) -> Void)?
 
     private let email: String?
+    /// Logs in apart from Claude Code's own login, for `SeparateLogin`.
+    private let configDir: URL?
     private let process = Process()
     /// Kept open: the CLI also waits for a pasted code on stdin.
     private let stdin = Pipe()
@@ -38,13 +40,15 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
     /// A Codex sign-in page, whose server `CodexLogin` runs: only the window is needed here.
     private let codex: Bool
 
-    init(email: String?) {
+    init(email: String?, configDir: URL? = nil) {
         self.email = email
+        self.configDir = configDir
         codex = false
     }
 
     init(codexPage: URL) {
         email = nil
+        configDir = nil
         codex = true
         super.init()
         url = codexPage
@@ -71,9 +75,10 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
         let local = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude").path
         let claude = fm.isExecutableFile(atPath: local) ? Self.quote(local) : "claude"
         let emailArg = email.map { " --email " + Self.quote($0) } ?? ""
+        let separate = configDir.map { "unset CLAUDE_SECURESTORAGE_CONFIG_DIR; export CLAUDE_CONFIG_DIR=\(Self.quote($0.path)); " } ?? ""
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         // A login shell finds `claude` on the user's PATH; BROWSER is set after the profile runs.
-        process.arguments = ["-lc", "export BROWSER=\(Self.quote(browser.path)); exec \(claude) auth login\(emailArg)"]
+        process.arguments = ["-lc", "\(separate)export BROWSER=\(Self.quote(browser.path)); exec \(claude) auth login\(emailArg)"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
@@ -171,7 +176,7 @@ final class LoginWindow: NSObject, NSWindowDelegate, NSToolbarDelegate, WKNaviga
         ])
 
         let window = makeWindow(content: content, size: NSSize(width: 520, height: 760))
-        window.title = email.map { "Log In as \($0)" } ?? (codex ? "Log In to Codex" : "Log In to Claude")
+        window.title = email.map { configDir == nil ? "Log In as \($0)" : "New Login to Export: \($0)" } ?? (codex ? "Log In to Codex" : "Log In to Claude")
         window.subtitle = "Separate from your browser's sign-ins"
         let toolbar = NSToolbar(identifier: "login")
         toolbar.delegate = self

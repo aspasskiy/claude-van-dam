@@ -84,13 +84,6 @@ public struct SwapService: Sendable {
         return (loginState(), fixed)
     }
 
-    /// Every account with its login, for Import on another Mac. Returns the count.
-    public func exportAccounts(to url: URL) throws -> Int {
-        let (data, count) = try Transfer(paths: paths).export()
-        try JSONFiles.atomicWrite(data, to: url)
-        return count
-    }
-
     /// Adds new accounts, heals dead slots, keeps healthy ones.
     public func importAccounts(from url: URL) throws -> ImportResult {
         guard let data = FileManager.default.contents(atPath: url.path) else { throw SwapError("Can't read \(url.lastPathComponent)") }
